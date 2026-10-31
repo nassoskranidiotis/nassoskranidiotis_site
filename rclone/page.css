@@ -1,0 +1,30 @@
+/* Shared styles for the rclone Drive Sync pages; tokens match the main site's style.css. */
+:root {
+  --accent:     #4f9cf9;
+  --surface:    #0f1115;
+  --text:       #e8eaed;
+  --text-soft:  #b0b8c4;
+  --text-muted: #8b929e;
+}
+
+body {
+  background: var(--surface);
+  color: var(--text);
+  font-family: 'Inter', system-ui, sans-serif;
+  line-height: 1.65;
+}
+
+main { max-width: 760px; }
+
+h1 { font-weight: 600; }
+h2 { font-size: 1.2rem; font-weight: 600; margin-top: 2rem; }
+
+p, li { color: var(--text-soft); }
+.lead { color: var(--text); }
+.text-muted-soft { color: var(--text-muted); font-size: 0.9rem; }
+
+a { color: var(--accent); }
+a:hover { color: #7db6fb; }
+.back { font-size: 0.9rem; text-decoration: none; color: var(--text-muted); }
+
+code { color: #f2b263; }
