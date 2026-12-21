@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#0E1720">
 <meta http-equiv="Content-Security-Policy"
       content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
-<title>Contact NFC</title>
+<title>Contact QR</title>
 <style>
   /* Μόνιμο σκούρο θέμα, ανεξάρτητα από τη ρύθμιση του τηλεφώνου. */
   :root {
@@ -48,7 +48,7 @@
   }
   .top svg { width: 20px; height: 20px; color: var(--blue); }
 
-  /* ---------- Σκηνή: μονόγραμμα + κύματα NFC ---------- */
+  /* ---------- Σκηνή: μονόγραμμα + κύματα ---------- */
   .stage {
     position: relative;
     height: 220px;
@@ -176,7 +176,7 @@
       <path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4"/>
       <path d="M4.9 4.9a10 10 0 0 0 0 14.2M19.1 4.9a10 10 0 0 1 0 14.2"/>
     </svg>
-    Contact NFC
+    Contact QR
   </div>
   <main id="app" aria-live="polite">
     <noscript><p class="foot">Η σελίδα χρειάζεται JavaScript για να διαβάσει την κάρτα.</p></noscript>
@@ -214,14 +214,52 @@ function b64urlToBytes(s) {
   return out;
 }
 
-async function decodeCard(payload) {
-  const bytes = b64urlToBytes(payload);
+const MAX_DECODED_BYTES = 64 * 1024;
+
+// Αποσυμπίεση σε κομμάτια: σταματά μόλις ξεπεραστεί το όριο, ώστε ένα «zip bomb»
+// να μη γεμίσει τη μνήμη (όπως ο Inflater στην εφαρμογή Android).
+async function inflateLimited(bytes) {
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-  const json = await new Response(stream).text();
-  if (json.length > 65536) throw new Error('too big');
-  const c = JSON.parse(json);
-  if (typeof c !== 'object' || c === null) throw new Error('bad card');
-  return c;
+  const reader = stream.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > MAX_DECODED_BYTES) {
+      await reader.cancel();
+      throw new Error('too big');
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let pos = 0;
+  for (const c of chunks) { out.set(c, pos); pos += c.length; }
+  return new TextDecoder('utf-8', { fatal: true }).decode(out);
+}
+
+// Κρατά μόνο τιμές με το αναμενόμενο σχήμα. Ό,τι άλλο αγνοείται, ώστε μια
+// χαλασμένη εγγραφή να μη ρίχνει τη σελίδα ούτε να εμφανίζει "undefined".
+function str(v) { return typeof v === 'string' ? v.trim() : ''; }
+function pairs(v) {
+  if (!Array.isArray(v)) return [];
+  return v.filter(Array.isArray)
+    .map(([t, val]) => [str(t), str(val)])
+    .filter(([, val]) => val);
+}
+function normalizeCard(c) {
+  if (typeof c !== 'object' || c === null || Array.isArray(c)) throw new Error('bad card');
+  return {
+    f: str(c.f), l: str(c.l), o: str(c.o), t: str(c.t), a: str(c.a), n: str(c.n),
+    p: pairs(c.p), e: pairs(c.e),
+    u: Array.isArray(c.u) ? c.u.map(str).filter(Boolean) : [],
+  };
+}
+
+async function decodeCard(payload) {
+  const json = await inflateLimited(b64urlToBytes(payload));
+  return normalizeCard(JSON.parse(json));
 }
 
 // ---------- vCard ----------
@@ -233,7 +271,7 @@ function buildVCard(c) {
   const first = c.f || '', last = c.l || '';
   const L = ['BEGIN:VCARD', 'VERSION:3.0'];
   L.push('N:' + vcardEscape(last) + ';' + vcardEscape(first) + ';;;');
-  L.push('FN:' + vcardEscape((first + ' ' + last).trim() || 'Contact NFC'));
+  L.push('FN:' + vcardEscape((first + ' ' + last).trim() || 'Contact QR'));
   if (c.o) L.push('ORG:' + vcardEscape(c.o));
   if (c.t) L.push('TITLE:' + vcardEscape(c.t));
   (c.p || []).forEach(([t, v]) => L.push('TEL;TYPE=' + (['CELL', 'WORK', 'HOME'].includes(t) ? t : 'CELL') + ':' + vcardEscape(v)));
@@ -307,15 +345,15 @@ const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
 // ---------- Οθόνες ----------
 function showEmpty() {
   app.replaceChildren();
-  app.appendChild(stage('NFC'));
+  app.appendChild(stage('QR'));
   const intro = el('div', 'intro');
-  intro.appendChild(el('h1', null, 'Η επαφή έρχεται με ένα άγγιγμα'));
-  intro.appendChild(el('p', null, 'Αυτή η σελίδα ανοίγει όταν πλησιάσεις το τηλέφωνό σου σε κάρτα Contact NFC.'));
+  intro.appendChild(el('h1', null, 'Η επαφή έρχεται με ένα σκανάρισμα'));
+  intro.appendChild(el('p', null, 'Αυτή η σελίδα ανοίγει όταν σκανάρεις με την κάμερα έναν κώδικα QR της εφαρμογής Contact QR.'));
   app.appendChild(intro);
 
   const steps = el('ol', 'steps');
-  ['Ο άλλος ανοίγει την κάρτα του στην εφαρμογή Contact NFC.',
-   'Πλησιάζεις το πίσω μέρος του τηλεφώνου σου στο δικό του.',
+  ['Ο άλλος ανοίγει την κάρτα του στην εφαρμογή Contact QR, στην καρτέλα «Κοινοποίηση».',
+   'Σκανάρεις με την κάμερα του τηλεφώνου σου τον κώδικα QR που εμφανίζεται.',
    'Εδώ εμφανίζεται η κάρτα και την προσθέτεις στις επαφές.']
     .forEach(t => steps.appendChild(el('li', null, t)));
   app.appendChild(steps);
@@ -336,7 +374,7 @@ function showError(message) {
 function showCard(card) {
   const first = String(card.f || ''), last = String(card.l || '');
   const fullName = (first + ' ' + last).trim();
-  document.title = (fullName || 'Νέα επαφή') + ' · Contact NFC';
+  document.title = (fullName || 'Νέα επαφή') + ' · Contact QR';
 
   app.replaceChildren();
   app.appendChild(stage(initials(first, last), toneFor(fullName || 'x')));
@@ -391,6 +429,8 @@ function showCard(card) {
       a.remove();
       hint.textContent = 'Το αρχείο κατέβηκε. Άνοιξέ το από τις λήψεις σου για να προσθέσεις την επαφή.';
     }
+    // Ο browser χρειάζεται λίγο χρόνο για να ξεκινήσει τη λήψη/πλοήγηση πριν αποδεσμευτεί το URL.
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
   });
 }
 
@@ -423,7 +463,7 @@ async function main() {
   try {
     showCard(await decodeCard(payload));
   } catch (e) {
-    showError('Ο σύνδεσμος φαίνεται κομμένος ή παλιός. Ζήτα από τον αποστολέα να πλησιάσει ξανά τα τηλέφωνα.');
+    showError('Ο σύνδεσμος φαίνεται κομμένος ή παλιός. Ζήτα από τον αποστολέα να σου δείξει ξανά τον κώδικα.');
   }
 }
 
